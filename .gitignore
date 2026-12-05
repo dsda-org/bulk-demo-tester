@@ -148,7 +148,8 @@ CMakePresets.json
 
 # Regression Test Files
 regression-test/7z.log
-regression-test/support/cache/
+regression-test/support/cache/*
+!regression-test/support/cache/compare_results.json
 
 # demos
 regression-test/support/demos/

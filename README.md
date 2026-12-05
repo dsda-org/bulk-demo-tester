@@ -40,6 +40,26 @@ overrun_missedbackside_emulate   1
 4) Run `ruby dsda-test.rb` to run the entire regression test.
 5) When the test completes, `1-results.csv` and `2-failures.csv` (if there are failures) will be created in `regression-test/csv/`.
 
+# Regression Comparison Cache
+- The regression test compares the results of the new executable (`exe`) against the old/reference executable (`old_exe`).
+- The first time a demo is tested, the test will generally take longer as the demo needs to be run on both executables. The results of the old executable are then stored in a comparison cache.
+- Subsequent tests only need to run the new executable for previously cached demos. The cached results of the old executable are used for regression checking, significantly reducing the amount of time needed to run the test.
+- The cache stores demo results and levelstat data, allowing the test to check for both demo playback regressions and differences in levelstats.
+- Separate comparison caches are maintained for each old executable path, meaning that if a port shares the same old regression exe it can reuse that cache data.
+- Newly downloaded demos that have not been previously tested will automatically be added to the cache when tested.
+
+## Updating the Comparison Cache
+- If you rebuild or update the old/reference executable, you should update its comparison cache using `--update-compare`. The cache does not automatically detect changes to an executable, it only checks the exe path.
+- You may also need to update the cache when changing demo overrides, WAD files, or arguments that affect demo playback.
+- The `--update-compare` option forces the test to run the old executable again and replace its cached results for the selected demos. Cached results outside of the selected test range will remain untouched.
+- Examples:
+  - `ruby dsda-test.rb --update-compare` - Update the comparison cache for the entire main regression test.
+  - `ruby dsda-test.rb --intensive --update-compare` - Update the comparison cache for the intensive regression test.
+  - `ruby dsda-test.rb doom2/av --update-compare` - Update the comparison cache for a specific WAD.
+  - `ruby dsda-test.rb --failed-only --update-compare` - Update the comparison cache for previously failed demos.
+
+> Note: Rebuilding or updating the new executable does not require updating the comparison cache. The new executable is always tested against the cached results of the old executable.
+
 # Fixing Failures / Editing Overrides
 1) Once the test is completed, if there are failures they will be created in `regression-test/csv/`.
 2) The test uses `0-overrides.csv` (in `regression-test` directory) to get specific demos to run correctly (or to force a skip)
@@ -92,6 +112,8 @@ overrun_missedbackside_emulate   1
     - `--port-name <NAME>` Override only the port name recorded in test results; this does not select different executables.
     - `--set-exe-path <PATH>` Override the new engine executable for this run.
     - `--set-old-exe-path <PATH>` Override the old/reference engine executable for this run.
+    - `--update-compare` Update the regression exe cache for the selected wad/demo range.
+    - `--intensive` Run the separate intensive wad test for wads deemed too intensive or time consuming to run with the main test.
     - `--help` Show commands
 
 # Selecting a Port with dsda-start

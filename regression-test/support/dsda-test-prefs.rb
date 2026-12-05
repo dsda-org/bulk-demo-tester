@@ -25,6 +25,7 @@ CACHE_PATH = File.expand_path('cache', __dir__)
 DEMO_INDEX_PATH = File.join(CACHE_PATH, 'demo_index.json')
 SYNC_STATE_PATH = File.join(CACHE_PATH, 'sync_state.json')
 TEST_STATE_PATH = File.join(CACHE_PATH, 'test_state.json')
+COMPARE_CACHE_PATH = File.join(CACHE_PATH, 'compare_results.json')
 
 # sync paths
 SYNC_WARNING_PATH = File.expand_path('../dsda-sync-warning.txt', __dir__)
@@ -62,6 +63,10 @@ AUTO_FILE_OVERRIDES  = SETTINGS.fetch('auto_file_overrides').freeze
 # The value is written to Comments; the result reason stays "unsupported".
 # Example: Heretic 1.0, Hexen 1.0
 AUTO_FILE_UNSUPPORTED = SETTINGS.fetch('auto_file_unsupported').freeze
+
+# WADs to exclude while running the main test.
+# These wads take way too long to run with the other wads.
+INTENSIVE_WADS = SETTINGS.fetch('intensive_wads', []).map(&:downcase).freeze
 
 
 module Utility

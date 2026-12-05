@@ -57,8 +57,11 @@ def print_help
       --port-name NAME
           Override only the port name recorded in the saved test summary.
 
-      --compare
-          Run the old/reference engine even when the new engine passes, then compare levelstat output.
+      --update-compare
+          Run the reference engine and replace comparison entries for the selected demos.
+
+      --intensive
+          Run the intensive WADs regression test.
 
       --complevel NUMBER, --cl NUMBER
           Run only demos whose DSDA-info.txt Port (or legacy Engine) value ends in cl#.
@@ -125,14 +128,15 @@ if complevel_filter_value && complevel_filter_value !~ /\A\d+\z/
 end
 
 RUN_ALL_IWADS = ARGV.delete("--all") ? true : false
-LEVELSTAT_COMPARE = ARGV.delete("--compare") ? true : false
+RUN_INTENSIVE = ARGV.delete("--intensive") ? true : false
+UPDATE_COMPARE = ARGV.delete("--update-compare") ? true : false
 MULTIPLAYER_ONLY = ARGV.delete("--multiplayer-only") ? true : false
 FAILED_ONLY = ARGV.any? { |arg| DSDA.failed_flag?(arg) }
 COMPLEVEL_FILTER = complevel_filter_value&.to_i
 
 # Throw an error if command is not recognised
 # If it's the same flag but slightly off show a message like:
-# "Did you mean `--compare`?" when typing `-compare`.
+# "Did you mean `--complevel`?" when typing `-complevel`.
 remaining_flags = ARGV.select { |arg| arg.start_with?("-") }
 recognized_remaining_flags = DSDA::FAILED_FLAGS + %w[--fill-demo-folder]
 unknown_flags = remaining_flags.reject { |arg| recognized_remaining_flags.include?(arg.downcase) }
@@ -141,8 +145,8 @@ unless unknown_flags.empty?
   flag = unknown_flags.first
   double_dash = "--#{flag.delete_prefix('-')}"
   known_flags = %w[
-    --all --compare --multiplayer-only --retry-failed --failed-only --fill-demo-folder
-    --set-exe-path --set-old-exe-path --port --port-name --complevel --cl
+    --all --update-compare --multiplayer-only --retry-failed --failed-only --fill-demo-folder
+    --set-exe-path --set-old-exe-path --port --port-name --complevel --cl --intensive
   ]
   suggestion = known_flags.include?(double_dash.downcase) ? " Did you mean #{double_dash}?" : ""
   abort("❌ Unknown option: #{flag}.#{suggestion} Run with --help for usage.")
@@ -150,15 +154,19 @@ end
 
 TEST_SCOPE_LABEL = begin
   query = ARGV.find { |arg| !arg.start_with?("-") }&.strip
-  if FAILED_ONLY
-    "failed-only"
-  elsif RUN_ALL_IWADS
-    "all"
-  elsif query && !query.empty?
-    query
-  else
-    "primary"
-  end
+
+  scope =
+    if FAILED_ONLY
+      "failed-only"
+    elsif RUN_ALL_IWADS
+      "all"
+    elsif query && !query.empty?
+      query
+    else
+      "primary"
+    end
+
+  RUN_INTENSIVE ? "#{scope}-intensive" : scope
 end
 
 selected_port = PORTS[selected_port_name]
@@ -183,6 +191,127 @@ TEST_PORT_NAME = begin
   else
     selected_port_name || configured_name || File.basename(EXE_PATH, File.extname(EXE_PATH))
   end
+end
+
+# ============================================================
+# Reg Test Cache Helpers
+# ============================================================
+
+
+def load_compare_cache
+  return { "version" => 1, "executables" => {} } unless File.exist?(COMPARE_CACHE_PATH)
+
+  data = JSON.parse(File.read(COMPARE_CACHE_PATH))
+
+  unless data.is_a?(Hash)
+    raise "comparison cache has an invalid structure"
+  end
+
+  unless data["executables"].is_a?(Hash)
+    raise "comparison cache has an invalid executables collection"
+  end
+
+  unless data["executables"].values.all? { |value| value.is_a?(Hash) && value["entries"].is_a?(Hash) }
+    raise "comparison cache contains an invalid executable entry"
+  end
+
+  data
+rescue JSON::ParserError, SystemCallError, RuntimeError => e
+  abort("Could not load comparison cache: #{e.message}. The existing file was not changed.")
+end
+
+def normalize_executable_path(path)
+  absolute = Pathname.new(File.expand_path(path, __dir__))
+  root = Pathname.new(__dir__)
+
+  absolute.relative_path_from(root).to_s
+rescue ArgumentError
+  absolute.to_s
+end
+
+def comparison_executable_id
+  normalize_executable_path(OLD_EXE_PATH)
+end
+
+def comparison_cache_key(env)
+  [env[:iwad_name], env[:wad_name], env[:demo_foldername], env[:demo_name]]
+    .map { |part| part.to_s.downcase }
+    .join('/')
+end
+
+$compare_executable_id = comparison_executable_id
+$compare_cache = load_compare_cache
+$compare_cache_mutex = Mutex.new
+$compare_cache_dirty = false
+$compare_cache_hits = 0
+$compare_cache_misses = 0
+
+def active_comparison_entries
+  executable = ($compare_cache["executables"][$compare_executable_id] ||= {
+    "path" => $compare_executable_id,
+    "entries" => {}
+  })
+
+  executable["entries"] ||= {}
+end
+
+def cached_comparison(key)
+  $compare_cache_mutex.synchronize do
+    entry = UPDATE_COMPARE ? nil : active_comparison_entries[key]
+    if entry
+      $compare_cache_hits += 1
+    else
+      $compare_cache_misses += 1
+    end
+    entry
+  end
+end
+
+def store_comparison(key, result:, actual:, reason:, error:, levelstat_path:)
+  levelstat_rows =
+    if levelstat_path && File.exist?(levelstat_path)
+      Utility::Levelstat.new(levelstat_path).rows
+    end
+
+  entry = {
+    "result" => result,
+    "actual" => actual,
+    "reason" => reason,
+    "error" => error,
+    "levelstat" => levelstat_rows,
+    "updated_at" => Time.now.utc.iso8601
+  }
+
+  $compare_cache_mutex.synchronize do
+    active_comparison_entries[key] = entry
+    $compare_cache_dirty = true
+  end
+
+  entry
+end
+
+def save_compare_cache
+  snapshot = $compare_cache_mutex.synchronize do
+    next unless $compare_cache_dirty
+
+    {
+      "version" => 1,
+      "updated_at" => Time.now.utc.iso8601,
+      "executables" => $compare_cache["executables"].sort.to_h.transform_values do |executable|
+        executable.merge("entries" => executable.fetch("entries", {}).sort.to_h)
+      end
+    }
+  end
+  return unless snapshot
+
+  FileUtils.mkdir_p(File.dirname(COMPARE_CACHE_PATH))
+  File.write(COMPARE_CACHE_PATH, JSON.pretty_generate(snapshot) + "\n")
+end
+
+def cached_levelstat_match?(new_path, cached_rows)
+  return nil unless new_path && File.exist?(new_path) && cached_rows.is_a?(Array)
+
+  Utility::Levelstat.new(new_path).rows == cached_rows
 end
 
 # ============================================================
@@ -1362,11 +1491,7 @@ def run_demo_with_exe(
 
   if !timed_out && status&.exitstatus == 0 && !wait_for_file(levelstat_path)
     thread_log(log) do
-      retry_reason = if LEVELSTAT_COMPARE
-                       "before comparing levelstat output"
-                     else
-                       "to confirm the demo result"
-                     end
+      retry_reason = "to confirm the demo result"
       puts yellow("⚠️  levelstat.txt missing after clean exit. Retrying once #{retry_reason}")
     end
 
@@ -1765,6 +1890,27 @@ wad_groups = demo_folders.group_by do |folder|
   wad  = File.basename(File.dirname(folder))
   [iwad, wad]
 end
+
+if RUN_INTENSIVE
+  wad_groups.select! do |(iwad, wad), _|
+    INTENSIVE_WADS.include?("#{iwad}/#{wad}".downcase)
+  end
+
+  puts "🔥 Running intensive WADs only"
+elsif !FAILED_ONLY && wad_groups.size > 1
+  before_filter = wad_groups.size
+
+  wad_groups.reject! do |(iwad, wad), _|
+    INTENSIVE_WADS.include?("#{iwad}/#{wad}".downcase)
+  end
+
+  excluded = before_filter - wad_groups.size
+  puts "⏩ Excluding #{excluded} intensive WAD groups"
+end
+
+demo_folders = wad_groups.values.flatten
+
+abort("❌ No WAD groups selected for testing") if wad_groups.empty?
 
 SINGLE_FOLDER_MODE = (wad_groups.size == 1)
 
@@ -2180,7 +2326,7 @@ SKIP_IMMEDIATE = [
   "too long"
 ].map { |s| s.downcase }
 
-Parallel.each(wad_groups.keys, in_threads: MAX_CORES) do |(iwad, wadname)|
+process_wad = lambda do |iwad, wadname|
   $progress_mutex.synchronize { $active_jobs += 1 }
   demo_folder_list = wad_groups[[iwad, wadname]]
 
@@ -2458,6 +2604,7 @@ Parallel.each(wad_groups.keys, in_threads: MAX_CORES) do |(iwad, wadname)|
           end
 
           # ❗ ONLY fatal if engine produced invalid argument or similar engine error
+          # (only cache if valid)
           if new_err && new_err =~ /Invalid argument/i
             abort_all!("💥 FATAL ERROR: Invalid argument encountered in NEW exe\n" \
                       "Demo: #{iwadfolder_name}/#{wadfolder_name}/#{demo_name}")
@@ -2483,93 +2630,57 @@ Parallel.each(wad_groups.keys, in_threads: MAX_CORES) do |(iwad, wadname)|
 
           expected_str = seconds_to_dsda_format(expected_sec)
 
-          # --------------------------------------------------------
-          # 4. Override action = "override"
-          #    If NEW passes, trust the override unless forced levelstat
-          #    comparison needs the OLD run too.
-          # --------------------------------------------------------
-          if override && override[:action].to_s.strip.downcase == "override"
-            if new_result == "pass" && !LEVELSTAT_COMPARE
-              local_results << build_result_row(
-                base: base_info,
-                override: override_info,
-                runtime: {
-                  expected:     expected_str,
+          # -------------------------------------------------------------
+          # 4. NEW failed normally, or comparison was requested.
+          #    Reuse the cached reference result or run OLD on a cache miss.
+          # -------------------------------------------------------------
+          comparison_key = comparison_cache_key(env)
+          comparison = cached_comparison(comparison_key)
 
-                  new_actual:   new_actual,
-                  new_result:   new_result,
-
-                  old_actual:   nil,
-                  old_result:   nil,
-
-                  match: "pass - match",
-
-                  action: "override",
-                  reason: (override[:reason] && !override[:reason].empty?) ? override[:reason] : new_reason,
-                  error: new_err,
-
-                  cmdline: nil,
-                  folderpath: nil,
-                }
-              )
-              next
-            end
+          if comparison
+            log_line(log, "Using cached reference result for #{comparison_key}")
           end
 
-          # ---------------------------------------
-          # 5. NEW passed → no need to run OLD unless forced levelstat
-          # ---------------------------------------
-          if new_result == "pass" && !LEVELSTAT_COMPARE
-            # Save results and continue
-            local_results << build_result_row(
-              base: base_info,
-              override: override_info,
-              runtime: {
-                expected:     expected_str,
-
-                new_actual:   new_actual,
-                new_result:   new_result,
-
-                old_actual:   nil,
-                old_result:   nil,
-
-                match: "pass - match",
-                action: nil,
-                reason: new_reason,
-                error: new_err,
-
-                cmdline: nil,
-                folderpath: nil,
-              }
-            )
-            next
-          end
-
-          # -------------------------------------------------------------
-          # 6. NEW failed normally, or forced levelstat was requested.
-          #    Run OLD to check for regressions.
-          # -------------------------------------------------------------
-          old_result, old_output, old_actual, old_reason, old_err,
-            _unused_cmd, old_analysis_path, old_levelstat_path =
-              run_demo_with_exe(
-                exe: "old",
-                iwad: iwad_file,
-                file_list: final_files,
-                demo_path: lmp_path,
-                extra_args: extra_args,
-                override: override,
-                log: log,
-                worker_dir: worker_dir
-              )
+          unless comparison
+            old_result, old_output, old_actual, old_reason, old_err,
+              _unused_cmd, old_analysis_path, old_levelstat_path =
+                run_demo_with_exe(
+                  exe: "old",
+                  iwad: iwad_file,
+                  file_list: final_files,
+                  demo_path: lmp_path,
+                  extra_args: extra_args,
+                  override: override,
+                  log: log,
+                  worker_dir: worker_dir
+                )
 
           # ❗ ONLY fatal if engine produced invalid argument or similar engine error
-          if old_err && old_err =~ /Invalid argument/i
-            abort_all!("💥 FATAL ERROR: Invalid argument encountered in OLD exe\n" \
-                      "Demo: #{iwadfolder_name}/#{wadfolder_name}/#{demo_name}")
+            if old_err && old_err =~ /Invalid argument/i
+              abort_all!("💥 FATAL ERROR: Invalid argument encountered in OLD exe\n" \
+                        "Demo: #{iwadfolder_name}/#{wadfolder_name}/#{demo_name}")
+            end
+
+            comparison =
+              store_comparison(
+                comparison_key,
+                result: old_result,
+                actual: old_actual,
+                reason: old_reason,
+                error: old_err,
+                levelstat_path: old_levelstat_path
+              )
+          end
+
+          if comparison
+            old_result = comparison["result"]
+            old_actual = comparison["actual"]
+            old_reason = comparison["reason"]
+            old_err = comparison["error"]
           end
 
           # -------------------------------------------------------------
-          # 7. Log NEW result (OLD result is only for comparison)
+          # 5. Log NEW result (OLD result is only for comparison)
           # -------------------------------------------------------------
           log_line(log,
             case old_result
@@ -2580,7 +2691,7 @@ Parallel.each(wad_groups.keys, in_threads: MAX_CORES) do |(iwad, wadname)|
           )
 
           # =============================================================
-          # 7. If skip override: show skip banner
+          # 6. If skip override: show skip banner
           # =============================================================
           if override && override[:action].to_s.strip.downcase == 'skip'
             skip_reason = override[:reason] || '[SKIPPED]'
@@ -2588,7 +2699,7 @@ Parallel.each(wad_groups.keys, in_threads: MAX_CORES) do |(iwad, wadname)|
           end
 
           # =============================================================
-          # 8. Classify NEW vs OLD result
+          # 7. Classify NEW vs OLD result
           # =============================================================
           info = classify_regression(
             new_result:  new_result,
@@ -2601,8 +2712,13 @@ Parallel.each(wad_groups.keys, in_threads: MAX_CORES) do |(iwad, wadname)|
           levelstat_match = nil
           levelstat_problem = false
 
-          if LEVELSTAT_COMPARE && new_result == "pass" && old_result == "pass"
-            levelstat_match = levelstats_match?(new_levelstat_path, old_levelstat_path)
+          if new_result == "pass" && old_result == "pass"
+            levelstat_match =
+              if comparison
+                cached_levelstat_match?(new_levelstat_path, comparison["levelstat"])
+              else
+                levelstats_match?(new_levelstat_path, old_levelstat_path)
+              end
 
             if levelstat_match
               log_line(log, green("LEVELSTAT PASS 🟢 new/old levelstat matched"))
@@ -2632,7 +2748,7 @@ Parallel.each(wad_groups.keys, in_threads: MAX_CORES) do |(iwad, wadname)|
           log_line(log, "\n")
 
           # =============================================================
-          # 9. Save final aggregated result
+          # 8. Save final aggregated result
           # =============================================================
           is_failure = info[:match].to_s.start_with?("fail")
 
@@ -2754,6 +2870,12 @@ Parallel.each(wad_groups.keys, in_threads: MAX_CORES) do |(iwad, wadname)|
   end
 end
 
+puts "Running WAD groups in parallel"
+
+Parallel.each(wad_groups.keys, in_threads: MAX_CORES) do |iwad, wadname|
+  process_wad.call(iwad, wadname)
+end
+
 # ============================================================
 # Wait for all threads to settle and print final progress
 # ============================================================
@@ -2761,6 +2883,11 @@ end
 $live_status_stop = true
 status_thread&.join
 $print_mutex.synchronize { clear_live_status }
+
+save_compare_cache
+puts "Comparison cache: #{$compare_cache_hits} hits, #{$compare_cache_misses} reference runs"
+puts "Reference executable: #{$compare_executable_id}"
+puts "Comparison data: #{COMPARE_CACHE_PATH}" if $compare_cache_dirty
 
 percent = ($completed_sets.to_f / [$total_sets, 1].max * 100)
 percent_str = percent.to_i == percent ? percent.to_i.to_s : percent.round(1).to_s

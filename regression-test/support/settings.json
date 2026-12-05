@@ -5,6 +5,32 @@
     "timeout_secs": 900,
     "cpu_core_percent": 0.5
   },
+  "intensive_wads": [
+    "doom2/chillax",
+    "doom2/chillax_2011",
+    "doom2/chillax_2013",
+    "doom2/chillax_2015",
+    "doom2/chillax2-v1_5_5-demo",
+    "doom2/chillax46",
+    "doom2/grindfest",
+    "doom2/grindfestdlc",
+    "doom2/junkfood",
+    "doom2/junkfood2",
+    "doom2/junkfood3",
+    "doom2/junkfood4",
+    "doom2/oversat",
+    "doom2/sf2011",
+    "doom2/sf2012",
+    "doom2/sunder",
+    "doom2/sunder_2407",
+    "doom2/sunder_2512",
+    "doom2/oku2v31",
+    "doom2/cosmogenesis",
+    "doom2/die_2020",
+    "doom2/nosp2",
+    "doom2/sepia",
+    "doom2/smax"
+  ],
   "excluded_demo_zips": {
     "doom2/doom2/peter_nm100s.zip": "Known broken ZIP on DSDA server"
   },

@@ -464,12 +464,13 @@ module DSDA
     settings_path = Object.const_get(:SETTINGS_PATH)
     settings.fetch('defaults')['port'] = name
 
-    # keep json formatted with single lines
+    # Keep nested string arrays on single lines
     formatted = JSON.pretty_generate(settings).gsub(
-      /\[\n((?:\s+"(?:\\.|[^"\\])*",?\n)+)\s*\]/
+      /^( {4,}"(?:\\.|[^"\\])*": )\[\n((?:\s+"(?:\\.|[^"\\])*",?\n)+)\s*\]/
     ) do
-      values = Regexp.last_match(1).lines.map { |line| line.strip.delete_suffix(',') }
-      "[#{values.join(', ')}]"
+      prefix = Regexp.last_match(1)
+      values = Regexp.last_match(2).lines.map { |line| line.strip.delete_suffix(',') }
+      "#{prefix}[#{values.join(', ')}]"
     end
 
     atomic_write(settings_path, "#{formatted}\n")
