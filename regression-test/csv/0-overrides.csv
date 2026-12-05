@@ -1819,7 +1819,7 @@ hexen,hexgate,HEXGATEgrapes,hexen.wad,HEXGATE.WAD,,HEXGATE01-059.lmp,0:59,,,,,,o
 hexen,hexgate,HEXGATEgrapes,hexen.wad,HEXGATE.WAD,,HEXGATE01n006.lmp,0:59,,,,,,override,,,,,"hexgate.wad, hexgatefix.wad",,,,
 hexen,hexgate,HEXGATEgrapes,hexen.wad,HEXGATE.WAD,,HEXGATE01p006.lmp,0:59,,,,,,override,,,,,"hexgate.wad, hexgatefix.wad",,,,
 hexen,hexgate,HEXGATE01str013,hexen.wad,HEXGATE.WAD,,HEXGATE01str013.lmp,0:13,,,,,,override,,,,,"hexgate.wad, hexgatefix.wad",,,,
-hexen,md_hexen,mdhx-422,hexen.wad,md_hexen.wad,,md_hexenmap01_opulent_skill4_fighter_max_422.lmp,4:22,,,,,,skip,crash,Required ACS script 250 not initalized,,,,,,,
+hexen,md_hexen,mdhx-422,hexen.wad,md_hexen.wad,,md_hexenmap01_opulent_skill4_fighter_max_422.lmp,4:22,,,,,,override,,,,,md_hexen_fixed.wad,,,,
 heretic,curse,crs21805,heretic.wad,curse.wad,,crs21805.LMP,18:05,,,,,,override,,,,,,"""-assign overrun_intercept_emulate=0""",,,
 heretic,heretic,htic-nm,heretic.wad,,,11NM.LMP,1:11,,,,,,override,,,,,,"""-respawn""",,,
 heretic,heretic,htic-nm,heretic.wad,,,12NM.LMP,1:11,,,,,,override,,,,,,"""-respawn""",,,
